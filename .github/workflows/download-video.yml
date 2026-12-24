@@ -1,0 +1,98 @@
+
+name: Download and Compress Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Video download URL"
+        required: true
+        type: string
+
+      max_size_mb:
+        description: "Maximum total video size (MB)"
+        required: true
+        default: "200"
+        type: string
+
+      part_size_mb:
+        description: "Maximum size per part (MB, up to 90)"
+        required: true
+        default: "90"
+        type: string
+
+      output_name:
+        description: "Output video name"
+        required: true
+        default: "video"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: video-download-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  download-and-compress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout current branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python3 -m pip install --upgrade yt-dlp
+
+      - name: Download video
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/video-work"
+          cd "$RUNNER_TEMP/video-work"
+
+          if ! yt-dlp \
+            --no-playlist \
+            --merge-output-format mp4 \
+            --remux-video mp4 \
+            -o "source.%(ext)s" \
+            -- "$VIDEO_URL"; then
+
+            curl --fail --location --retry 3 \
+              --output source.mp4 \
+              -- "$VIDEO_URL"
+          fi
+
+          ffprobe -v error source.mp4
+
+      - name: Compress and split video
+        env:
+          MAX_SIZE_MB: ${{ inputs.max_size_mb }}
+          PART_SIZE_MB: ${{ inputs.part_size_mb }}
+          OUTPUT_NAME: ${{ inputs.output_name }}
+        run: python3 .github/scripts/process_video.py
+
+      - name: Commit and push video
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -- videos/
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+
+          git commit -m "Add compressed video"
+          git pull --rebase origin "$BRANCH"
+          git push origin "HEAD:refs/heads/$BRANCH"
