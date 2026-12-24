@@ -9,6 +9,12 @@ on:
         required: true
         type: string
 
+      output_name:
+        description: "Output video name"
+        required: true
+        default: "video"
+        type: string
+
       max_size_mb:
         description: "Maximum total video size (MB)"
         required: true
@@ -21,11 +27,47 @@ on:
         default: "90"
         type: string
 
-      output_name:
-        description: "Output video name"
+      resolution:
+        description: "Video resolution (0 = original)"
         required: true
-        default: "video"
-        type: string
+        default: "720"
+        type: choice
+        options:
+          - "0"
+          - "360"
+          - "480"
+          - "720"
+          - "1080"
+          - "1440"
+          - "2160"
+
+      fps:
+        description: "Video FPS (0 = original)"
+        required: true
+        default: "30"
+        type: choice
+        options:
+          - "0"
+          - "15"
+          - "24"
+          - "25"
+          - "30"
+          - "50"
+          - "60"
+
+      preset:
+        description: "FFmpeg encoding speed"
+        required: true
+        default: "veryfast"
+        type: choice
+        options:
+          - ultrafast
+          - superfast
+          - veryfast
+          - faster
+          - fast
+          - medium
+          - slow
 
 permissions:
   contents: write
@@ -49,7 +91,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python3 -m pip install --upgrade yt-dlp
+          python3 -m venv "$RUNNER_TEMP/yt-dlp-env"
+          "$RUNNER_TEMP/yt-dlp-env/bin/pip" install --upgrade yt-dlp
+          echo "$RUNNER_TEMP/yt-dlp-env/bin" >> "$GITHUB_PATH"
 
       - name: Download video
         env:
@@ -65,7 +109,11 @@ jobs:
             -o "source.%(ext)s" \
             -- "$VIDEO_URL"; then
 
-            curl --fail --location --retry 3 \
+            echo "yt-dlp failed. Trying curl..."
+
+            curl --fail \
+              --location \
+              --retry 3 \
               --output source.mp4 \
               -- "$VIDEO_URL"
           fi
@@ -77,22 +125,27 @@ jobs:
           MAX_SIZE_MB: ${{ inputs.max_size_mb }}
           PART_SIZE_MB: ${{ inputs.part_size_mb }}
           OUTPUT_NAME: ${{ inputs.output_name }}
-        run: python3 .github/scripts/process_video.py
+          RESOLUTION: ${{ inputs.resolution }}
+          FPS: ${{ inputs.fps }}
+          PRESET: ${{ inputs.preset }}
+        run: python3 -u .github/scripts/process_video.py
 
       - name: Commit and push video
         env:
           BRANCH: ${{ github.ref_name }}
+          OUTPUT_NAME: ${{ inputs.output_name }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add -- videos/
+          git add -- "videos/$OUTPUT_NAME"
 
           if git diff --cached --quiet; then
             echo "No changes to commit."
             exit 0
           fi
 
-          git commit -m "Add compressed video"
+          git commit -m "Add compressed video: $OUTPUT_NAME"
+
           git pull --rebase origin "$BRANCH"
           git push origin "HEAD:refs/heads/$BRANCH"
