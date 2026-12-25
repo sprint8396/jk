@@ -1,5 +1,4 @@
-
-name: Download and Compress Video
+name: Download and Process Video
 
 on:
   workflow_dispatch:
@@ -15,8 +14,14 @@ on:
         default: "video"
         type: string
 
+      compress:
+        description: "Compress video (disable to only split)"
+        required: true
+        default: true
+        type: boolean
+
       max_size_mb:
-        description: "Maximum total video size (MB)"
+        description: "Maximum total size (MB, compression only)"
         required: true
         default: "200"
         type: string
@@ -28,7 +33,7 @@ on:
         type: string
 
       resolution:
-        description: "Video resolution (0 = original)"
+        description: "Video resolution (0 = original, compression only)"
         required: true
         default: "720"
         type: choice
@@ -42,7 +47,7 @@ on:
           - "2160"
 
       fps:
-        description: "Video FPS (0 = original)"
+        description: "Video FPS (0 = original, compression only)"
         required: true
         default: "30"
         type: choice
@@ -56,7 +61,7 @@ on:
           - "60"
 
       preset:
-        description: "FFmpeg encoding speed"
+        description: "FFmpeg encoding speed (compression only)"
         required: true
         default: "veryfast"
         type: choice
@@ -77,7 +82,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  download-and-compress:
+  download-and-process:
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -91,8 +96,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
+
           python3 -m venv "$RUNNER_TEMP/yt-dlp-env"
+
           "$RUNNER_TEMP/yt-dlp-env/bin/pip" install --upgrade yt-dlp
+
           echo "$RUNNER_TEMP/yt-dlp-env/bin" >> "$GITHUB_PATH"
 
       - name: Download video
@@ -120,8 +128,9 @@ jobs:
 
           ffprobe -v error source.mp4
 
-      - name: Compress and split video
+      - name: Process and split video
         env:
+          COMPRESS: ${{ inputs.compress }}
           MAX_SIZE_MB: ${{ inputs.max_size_mb }}
           PART_SIZE_MB: ${{ inputs.part_size_mb }}
           OUTPUT_NAME: ${{ inputs.output_name }}
@@ -134,6 +143,7 @@ jobs:
         env:
           BRANCH: ${{ github.ref_name }}
           OUTPUT_NAME: ${{ inputs.output_name }}
+          COMPRESS: ${{ inputs.compress }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -145,7 +155,11 @@ jobs:
             exit 0
           fi
 
-          git commit -m "Add compressed video: $OUTPUT_NAME"
+          if [ "$COMPRESS" = "true" ]; then
+            git commit -m "Add compressed video: $OUTPUT_NAME"
+          else
+            git commit -m "Add original quality video: $OUTPUT_NAME"
+          fi
 
           git pull --rebase origin "$BRANCH"
           git push origin "HEAD:refs/heads/$BRANCH"
